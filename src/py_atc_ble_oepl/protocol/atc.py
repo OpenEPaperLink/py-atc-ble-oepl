@@ -276,33 +276,48 @@ class ATCProtocol:
             color_scheme=color_scheme,
         )
 
-    async def read_device_config(self, connection: "BLEConnection") -> DeviceConfig:
+    async def read_device_config(self, connection: "BLEConnection") -> DeviceConfig | None:
         """Read full device configuration using CMD_GET_DYNAMIC_CONFIG (0x0011).
 
         Sends 0x0011 and parses the 0x00CD response which contains all device
         settings including hw_type (OEPL device type), screen dimensions/offsets,
         color config, and optional GPIO pinout sections.
 
+        Realtek-based ATC_RTL_BLE_OEPL firmware (RTL8762/RTL8752) stubs 0x0011
+        and answers with the CMD_GET_DISPLAY_INFO (0x0005) payload instead.
+        For those tags None is returned and callers should fall back to the
+        0x0005 capabilities.
+
         Args:
             connection: Active BLE connection to device
 
         Returns:
-            DeviceConfig with all parsed settings
+            DeviceConfig with all parsed settings, or None when the tag does
+            not support the dynamic config read (answers 0x0005)
 
         Raises:
             BLEProtocolError: If the response is invalid or too short
         """
         response = await connection.write_command_with_response(CMD_GET_DYNAMIC_CONFIG)
 
-        if len(response) < DYNAMIC_CONFIG_MIN_LENGTH:
-            raise BLEProtocolError(
-                f"Dynamic config response too short: {len(response)} bytes"
-                f" (expected at least {DYNAMIC_CONFIG_MIN_LENGTH})"
+        # Check the prefix before the length: the RTL stub's 0x0005 reply is
+        # shorter than a dynamic config response, and means "unsupported".
+        if response[:2] == CMD_GET_DISPLAY_INFO:
+            _LOGGER.debug(
+                "ATC device %s answered 0x0011 with 0x0005 - no dynamic config, using capabilities",
+                connection.mac_address,
             )
+            return None
 
         if response[:2] != DYNAMIC_CONFIG_RESPONSE_PREFIX:
             raise BLEProtocolError(
                 f"Unexpected response prefix: {response[:2].hex()} (expected {DYNAMIC_CONFIG_RESPONSE_PREFIX.hex()})"
+            )
+
+        if len(response) < DYNAMIC_CONFIG_MIN_LENGTH:
+            raise BLEProtocolError(
+                f"Dynamic config response too short: {len(response)} bytes"
+                f" (expected at least {DYNAMIC_CONFIG_MIN_LENGTH})"
             )
 
         # Parse base config (43 bytes starting at offset 2, after 00CD prefix)

@@ -318,7 +318,7 @@ class TestReadDeviceConfig:
         assert config.flash_enabled is False
 
     async def test_response_too_short_raises(self, protocol: ATCProtocol, mock_connection_factory):
-        conn = mock_connection_factory(bytes(10))
+        conn = mock_connection_factory(bytes([0x00, 0xCD]) + bytes(10))
         with pytest.raises(BLEProtocolError, match="too short"):
             await protocol.read_device_config(conn)
 
@@ -327,3 +327,13 @@ class TestReadDeviceConfig:
         conn = mock_connection_factory(bad)
         with pytest.raises(BLEProtocolError, match="Unexpected response prefix"):
             await protocol.read_device_config(conn)
+
+    async def test_get_infos_prefix_returns_none(self, protocol: ATCProtocol, mock_connection_factory):
+        # Realtek RTL firmware stubs 0x0011 with the 0x0005 GET_INFOS payload
+        conn = mock_connection_factory(build_display_info_response(width=792, height=272, colors=2))
+        assert await protocol.read_device_config(conn) is None
+
+    async def test_get_infos_prefix_short_response_returns_none(self, protocol: ATCProtocol, mock_connection_factory):
+        # The 0x0005 fallback must win over the dynamic-config length check
+        conn = mock_connection_factory(bytes([0x00, 0x05]) + bytes(10))
+        assert await protocol.read_device_config(conn) is None

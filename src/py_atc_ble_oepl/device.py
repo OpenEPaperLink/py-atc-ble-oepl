@@ -237,18 +237,21 @@ class ATCDevice:
             # Refine color_scheme using screen_type from dynamic config.
             # The 0005 response only gives a color count (1/2/3) and cannot
             # distinguish BWR from BWY; screen_type encodes that information.
-            refined = SCREEN_TYPE_COLOR_SCHEME.get(self._device_config.screen_type)
-            if refined is not None:
-                self._capabilities = DeviceCapabilities(
-                    width=self._capabilities.width,
-                    height=self._capabilities.height,
-                    color_scheme=refined,
-                )
-                _LOGGER.debug(
-                    "Refined color_scheme from 0005 value to %d via screen_type %d",
-                    refined,
-                    self._device_config.screen_type,
-                )
+            # Tags without dynamic config support (None, e.g. RTL firmware)
+            # keep the color scheme derived from the 0005 response.
+            if self._device_config is not None:
+                refined = SCREEN_TYPE_COLOR_SCHEME.get(self._device_config.screen_type)
+                if refined is not None:
+                    self._capabilities = DeviceCapabilities(
+                        width=self._capabilities.width,
+                        height=self._capabilities.height,
+                        color_scheme=refined,
+                    )
+                    _LOGGER.debug(
+                        "Refined color_scheme from 0005 value to %d via screen_type %d",
+                        refined,
+                        self._device_config.screen_type,
+                    )
 
             # Build metadata for image processing
             self._metadata = DeviceMetadata(
@@ -436,5 +439,9 @@ class ATCDevice:
 
     @property
     def device_config(self) -> DeviceConfig | None:
-        """Full device configuration from dynamic config read (None if not interrogated)."""
+        """Full device configuration from dynamic config read.
+
+        None if not interrogated, or if the tag does not support the 0x0011
+        dynamic config read (e.g. Realtek RTL firmware, which answers 0x0005).
+        """
         return self._device_config

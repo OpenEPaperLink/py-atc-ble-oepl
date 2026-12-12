@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/OpenEPaperLink/py-atc-ble-oepl/compare/v1.1.1...v1.1.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* fall back to 0x0005 capabilities when 0x0011 is stubbed ([bee8fad](https://github.com/OpenEPaperLink/py-atc-ble-oepl/commit/bee8fad9c7706f9228699ef04e09794a9ddcf04f))
+
 ## [1.1.1](https://github.com/OpenEPaperLink/py-atc-ble-oepl/compare/v1.1.0...v1.1.1) (2026-12-12)
 
 

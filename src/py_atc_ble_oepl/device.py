@@ -12,13 +12,13 @@ from epaper_dithering import DitherMode, DitherOptions, dither_image
 from PIL import Image
 
 from .exceptions import ATCError
-from .firmware import ATCFirmware
+from .firmware import ATCFirmware, FirmwareError
 from .imaging.uploader import BLEImageUploader
 from .models.advertising import image_crc
 from .models.capabilities import DeviceCapabilities
 from .models.device_config import DeviceConfig
 from .models.device_types import SCREEN_TYPE_COLOR_SCHEME
-from .models.enums import ColorScheme, FitMode, Rotation
+from .models.enums import Chip, ColorScheme, FitMode, Rotation
 from .models.metadata import DeviceMetadata
 from .protocol.atc import ATCProtocol
 from .protocol.constants import CMD_LED_OFF, CMD_LED_ON, SERVICE_UUID
@@ -174,6 +174,7 @@ class ATCDevice:
         self._timeout = connection_timeout
         self._capabilities: DeviceCapabilities | None = None
         self._device_config: DeviceConfig | None = None
+        self._chip: Chip | None = None
         self._metadata: DeviceMetadata | None = None
         self._connection: BLEConnection | None = None
         self._lock = asyncio.Lock()
@@ -233,6 +234,8 @@ class ATCDevice:
             assert protocol is not None
             self._capabilities = await protocol.interrogate_device(self._connection)
             self._device_config = await protocol.read_device_config(self._connection)
+            # Only the Realtek firmware stubs the 0x0011 read (it answers 0x0005).
+            self._chip = Chip.TELINK if self._device_config is not None else Chip.REALTEK
 
             # Refine color_scheme using screen_type from dynamic config.
             # The 0005 response only gives a color count (1/2/3) and cannot
@@ -377,9 +380,17 @@ class ATCDevice:
             firmware: The image, from :meth:`ATCFirmware.from_bytes`
             progress_callback: Optional callback(bytes_sent, total_bytes)
 
+        An :class:`ATCFirmware` is a Telink image, so a tag :meth:`interrogate`
+        found running the Realtek firmware is refused before anything is sent.
+
         Raises:
+            FirmwareError: If the tag runs the Realtek firmware.
             ATCError: If the tag stops answering or does not store the image.
         """
+        if self._chip is Chip.REALTEK:
+            raise FirmwareError(
+                "This is a Telink ATC_BLE_OEPL image; the tag runs the Realtek ATC_RTL_BLE_OEPL firmware"
+            )
         async with self._lock:
             if not self._connection:
                 raise RuntimeError("Not connected - use device within async context manager")
@@ -436,6 +447,11 @@ class ATCDevice:
         upload has succeeded.
         """
         return self._image_crc
+
+    @property
+    def chip(self) -> Chip | None:
+        """The chip family the tag's firmware runs on; None until interrogated."""
+        return self._chip
 
     @property
     def device_config(self) -> DeviceConfig | None:

@@ -171,7 +171,8 @@ ATCDevice(mac_address, ble_device=None, auto_interrogate=True, connection_timeou
 | `async upload_image(image, ...)` | Upload and display an image                                 |
 | `width`, `height`                | Display dimensions in pixels (`None` before interrogation)  |
 | `color_scheme`                   | `ColorScheme` (`py_atc_ble_oepl.ColorScheme`; `None` before interrogation) |
-| `device_config`                  | `DeviceConfig` dataclass with full hardware settings        |
+| `device_config`                  | `DeviceConfig` dataclass with full hardware settings (`None` on Realtek tags) |
+| `chip`                           | `Chip.TELINK` or `Chip.REALTEK`, the chip the firmware runs on (`None` before interrogation) |
 
 ### `discover_atc_devices(timeout=30.0)`
 

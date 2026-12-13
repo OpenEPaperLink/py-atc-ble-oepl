@@ -1,9 +1,21 @@
 """Enums for image transforms and device configuration."""
 
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from functools import cached_property
 
 from epaper_dithering import Palette
+
+
+class Chip(StrEnum):
+    """The chip family a tag's ATC firmware runs on.
+
+    atc1441 builds ATC_BLE_OEPL for Telink TLSR825x tags and ATC_RTL_BLE_OEPL
+    for Realtek RTL8762/RTL8752 tags. Each installs only its own images, and
+    their version numbers are not comparable.
+    """
+
+    TELINK = "telink"
+    REALTEK = "realtek"
 
 
 class ColorScheme(IntEnum):

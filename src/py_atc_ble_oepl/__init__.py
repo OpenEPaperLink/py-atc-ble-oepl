@@ -42,7 +42,7 @@ from .models.enums import Chip, ColorScheme, FitMode, Rotation
 from .protocol.atc import ATCProtocol
 from .protocol.constants import MANUFACTURER_ID, SERVICE_UUID
 
-__version__ = "1.1.2"
+__version__ = "1.1.3"
 
 __all__ = [
     # Main API

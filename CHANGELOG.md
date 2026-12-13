@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/OpenEPaperLink/py-atc-ble-oepl/compare/v1.1.2...v1.1.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* refuse the Telink firmware image on Realtek tags ([0a12e70](https://github.com/OpenEPaperLink/py-atc-ble-oepl/commit/0a12e7028b06545928d5881bccaa8e7a2ade1c7b))
+
 ## [1.1.2](https://github.com/OpenEPaperLink/py-atc-ble-oepl/compare/v1.1.1...v1.1.2) (2026-12-12)
 
 

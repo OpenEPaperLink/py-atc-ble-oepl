@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from PIL import Image
 
-from ..exceptions import ATCError
+from ..exceptions import ATCError, BLEConnectionError, BLETimeoutError
 from ..firmware import DATATYPE_FW_UPDATE
 from .encoding import (
     BLE_BLOCK_SIZE,
@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from ..transport.connection import BLEConnection
 
 _LOGGER = logging.getLogger(__name__)
+
+# A tag that asks for the block it is already being sent this many times in a
+# row is stuck, not recovering: sending it from the start again never ends.
+_MAX_BLOCK_RE_REQUESTS = 10
 
 
 class BLEResponse(Enum):
@@ -77,6 +81,7 @@ class BLEImageUploader:
         self._packets: list[bytearray] = []
         self._packet_index: int = 0
         self._current_block_id: int | None = None
+        self._block_re_requests: int = 0
         self._upload_complete: asyncio.Event = asyncio.Event()
         self._upload_error: str | None = None
         self._outcome: BLEResponse | None = None
@@ -146,7 +151,9 @@ class BLEImageUploader:
         Returns the response that ended the transfer.
 
         Raises:
-            ATCError: If the tag stops answering.
+            BLEConnectionError: If the link drops during the transfer.
+            BLETimeoutError: If the tag stops answering, or keeps re-requesting one block.
+            ATCError: If the tag reports an upload error.
         """
         self._img_array = data
         self._img_array_len = len(data)
@@ -154,6 +161,7 @@ class BLEImageUploader:
         self._upload_complete.clear()
         self._upload_error = None
         self._outcome = None
+        self._block_re_requests = 0
 
         data_info = create_data_info(
             255,  # checksum placeholder
@@ -163,13 +171,17 @@ class BLEImageUploader:
             0,  # data_type_argument
             0,  # next_check_in
         )
-        await self.connection.write_command(bytes.fromhex(BLECommand.DATA_INFO.value) + data_info)
+        try:
+            await self.connection.write_command(bytes.fromhex(BLECommand.DATA_INFO.value) + data_info)
 
-        while not self._upload_complete.is_set():
-            response = await self._wait_for_response()
-            if response is None:
-                raise ATCError("Tag stopped answering during the transfer")
-            await self._handle_response(response)
+            while not self._upload_complete.is_set():
+                response = await self._wait_for_response()
+                if response is None:
+                    raise BLETimeoutError("Tag stopped answering during the transfer")
+                await self._handle_response(response)
+        except BLEConnectionError as e:
+            where = "before the first block" if self._current_block_id is None else f"block {self._current_block_id}"
+            raise BLEConnectionError(f"Disconnected during the transfer, {where}") from e
         if self._upload_error:
             raise ATCError(f"Upload failed: {self._upload_error}")
         return self._outcome
@@ -182,6 +194,9 @@ class BLEImageUploader:
 
         Returns:
             Response data or None if timeout
+
+        Raises:
+            BLEConnectionError: If the link dropped while waiting
         """
         try:
             response = await self.connection.read_response(timeout=timeout)
@@ -194,6 +209,8 @@ class BLEImageUploader:
             _LOGGER.debug("Received response: %s (%d bytes)", response.hex(), len(response))
             return response
 
+        except BLEConnectionError:
+            raise
         except Exception as e:
             # Timeout or other error
             _LOGGER.debug("No response within timeout: %s", e)
@@ -227,10 +244,18 @@ class BLEImageUploader:
 
                         # Track current block to detect duplicates
                         if self._current_block_id == block_id:
+                            self._block_re_requests += 1
+                            if self._block_re_requests > _MAX_BLOCK_RE_REQUESTS:
+                                raise BLETimeoutError(
+                                    f"Tag kept re-requesting block {block_id} "
+                                    f"({self._block_re_requests} times in a row)"
+                                )
                             _LOGGER.warning(
                                 "Device re-requested block %d (already uploading). Resending from start.",
                                 block_id,
                             )
+                        else:
+                            self._block_re_requests = 0
 
                         self._current_block_id = block_id
                         _LOGGER.debug("Device requests block %d", block_id)
@@ -246,6 +271,7 @@ class BLEImageUploader:
                 case BLEResponse.BLOCK_PART_ACK:
                     # Device acknowledges block part - resend same packet (no increment)
                     _LOGGER.debug("Block part ACK received - resending")
+                    await asyncio.sleep(0.1)  # 100ms pause before the resend, like the JS uploader
                     await self._send_next_block_part()
                     return True
 

@@ -71,12 +71,18 @@ class BLEConnection:
         self.client: BleakClient | None = None
         self.write_char: BleakGATTCharacteristic | None = None
         self.device_name: str | None = None
-        self._response_queue: asyncio.Queue[bytes] = asyncio.Queue()
+        # None is put on the queue when the link drops, to wake a waiting reader.
+        self._response_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._notification_active = False
+        self._disconnected = False
 
     async def __aenter__(self) -> "BLEConnection":
         """Establish BLE connection and initialize protocol."""
         try:
+            # A fresh link: forget what the previous one left behind.
+            self._disconnected = False
+            self._response_queue = asyncio.Queue()
+
             # Discover device by MAC address
             device = await self._discover_device()
             if not device:
@@ -99,6 +105,10 @@ class BLEConnection:
                 max_attempts=self.max_attempts,
                 use_services_cache=self.use_services_cache,
             )
+
+            # Disconnects reported while retrying belong to attempts that failed.
+            self._disconnected = False
+            self._response_queue = asyncio.Queue()
 
             # Resolve protocol-specific service characteristic
             if not self._resolve_characteristic():
@@ -232,7 +242,12 @@ class BLEConnection:
             raise BLEProtocolError("Write characteristic not available")
 
         assert self.client is not None
-        await self.client.write_gatt_char(self.write_char, data, response=False)
+        if self._disconnected:
+            raise BLEConnectionError(f"Device {self.mac_address} is disconnected")
+        try:
+            await self.client.write_gatt_char(self.write_char, data, response=False)
+        except BleakError as e:
+            raise BLEConnectionError(f"Write to {self.mac_address} failed: {e}") from e
 
     async def write_command_with_response(self, command: bytes, timeout: float = 10.0) -> bytes:
         """Write command and wait for response.
@@ -246,6 +261,7 @@ class BLEConnection:
 
         Raises:
             BLETimeoutError: If no response received within timeout
+            BLEConnectionError: If the device disconnected while waiting
         """
         # Clear any pending responses
         while not self._response_queue.empty():
@@ -256,11 +272,7 @@ class BLEConnection:
 
         await self._write_raw(command)
 
-        try:
-            response = await asyncio.wait_for(self._response_queue.get(), timeout=timeout)
-            return response
-        except asyncio.TimeoutError:
-            raise BLETimeoutError(f"No response received from {self.mac_address} within {timeout}s") from None
+        return await self._next_response(timeout)
 
     async def write_command(self, data: bytes) -> None:
         """Write command to device without expecting response.
@@ -283,12 +295,21 @@ class BLEConnection:
 
         Raises:
             BLETimeoutError: If no response received within timeout
+            BLEConnectionError: If the device disconnected while waiting
         """
+        return await self._next_response(timeout)
+
+    async def _next_response(self, timeout: float) -> bytes:
+        """Take the next response off the queue; a dropped link ends the wait at once."""
+        if self._disconnected and self._response_queue.empty():
+            raise BLEConnectionError(f"Device {self.mac_address} is disconnected")
         try:
             response = await asyncio.wait_for(self._response_queue.get(), timeout=timeout)
-            return response
         except asyncio.TimeoutError:
             raise BLETimeoutError(f"No response received from {self.mac_address} within {timeout}s") from None
+        if response is None:
+            raise BLEConnectionError(f"Device {self.mac_address} disconnected while waiting for a response")
+        return response
 
     def _disconnected_callback(self, client: BleakClient) -> None:
         """Handle disconnection event.
@@ -297,3 +318,6 @@ class BLEConnection:
             client: Disconnected BleakClient
         """
         _LOGGER.debug("Device %s disconnected", self.mac_address)
+        self._disconnected = True
+        # Wake anyone waiting for a response; it would never come.
+        self._response_queue.put_nowait(None)

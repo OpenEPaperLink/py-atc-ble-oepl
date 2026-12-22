@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from epaper_dithering import DitherMode, DitherOptions, dither_image
 from PIL import Image
 
-from .exceptions import ATCError
+from .exceptions import ATCError, BLEConnectionError, BLETimeoutError
 from .firmware import ATCFirmware, FirmwareError
 from .imaging.uploader import BLEImageUploader
 from .models.advertising import image_crc
@@ -30,6 +30,11 @@ if TYPE_CHECKING:
     from bleak.backends.device import BLEDevice
 
 _LOGGER = logging.getLogger(__name__)
+
+# A firmware transfer that fails before the tag stores the image is tried again
+# from the start, up to this many attempts in all, with this pause in between.
+_FIRMWARE_ATTEMPTS = 3
+_FIRMWARE_RETRY_PAUSE = 2.0
 
 
 def dither_for_scheme(image: Image.Image, color_scheme: ColorScheme, mode: DitherMode) -> Image.Image:
@@ -394,8 +399,28 @@ class ATCDevice:
         async with self._lock:
             if not self._connection:
                 raise RuntimeError("Not connected - use device within async context manager")
-            uploader = BLEImageUploader(self._connection, self.mac_address, progress_callback=progress_callback)
-            await uploader.upload_firmware(firmware.data)
+            for attempt in range(1, _FIRMWARE_ATTEMPTS + 1):
+                uploader = BLEImageUploader(self._connection, self.mac_address, progress_callback=progress_callback)
+                try:
+                    await uploader.upload_firmware(firmware.data)
+                    return
+                except (BLEConnectionError, BLETimeoutError) as e:
+                    # The link dropped or the tag went quiet before it stored the
+                    # image (0x00C9): it still runs its old firmware, so starting
+                    # over is safe. Once 0x00C9 has come, upload_firmware returns.
+                    if attempt == _FIRMWARE_ATTEMPTS:
+                        raise
+                    _LOGGER.warning(
+                        "Firmware upload to %s failed (%s); retrying, attempt %d of %d",
+                        self.mac_address,
+                        e,
+                        attempt + 1,
+                        _FIRMWARE_ATTEMPTS,
+                    )
+                    await asyncio.sleep(_FIRMWARE_RETRY_PAUSE)
+                    # Back to a clean link (a no-op disconnect if it already dropped).
+                    await self._connection.__aexit__(None, None, None)
+                    await self._connection.__aenter__()
 
     async def flash_led(self, duration: float = 5.0) -> None:
         """Flash the device LED to physically identify it.

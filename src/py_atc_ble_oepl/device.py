@@ -234,8 +234,16 @@ class ATCDevice:
             assert protocol is not None
             self._capabilities = await protocol.interrogate_device(self._connection)
             self._device_config = await protocol.read_device_config(self._connection)
-            # Only the Realtek firmware stubs the 0x0011 read (it answers 0x0005).
-            self._chip = Chip.TELINK if self._device_config is not None else Chip.REALTEK
+            if self._device_config is not None:
+                self._chip = Chip.TELINK
+            else:
+                # Without a dynamic config the name the firmware gives the
+                # tag still tells the families apart: ATC_RTL_BLE_OEPL names
+                # it "RTL_...", ATC_BLE_OEPL "ATC_...". A name that does not
+                # say keeps the reading the Realtek stub gave this line
+                # before silence did too: Realtek.
+                name = (self.name or "").upper()
+                self._chip = Chip.TELINK if name.startswith("ATC") else Chip.REALTEK
 
             # Refine color_scheme using screen_type from dynamic config.
             # The 0005 response only gives a color count (1/2/3) and cannot

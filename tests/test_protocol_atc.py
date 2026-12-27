@@ -6,13 +6,22 @@ import pytest
 from conftest import build_display_info_response, build_dynamic_config_response
 
 from py_atc_ble_oepl import BLANK_IMAGE_CRC, WakeReason, image_crc
-from py_atc_ble_oepl.exceptions import BLEProtocolError
+from py_atc_ble_oepl.exceptions import BLEProtocolError, BLETimeoutError
 from py_atc_ble_oepl.protocol.atc import ATCProtocol
 
 
 @pytest.fixture
 def protocol() -> ATCProtocol:
     return ATCProtocol()
+
+
+class _NoAnswerConnection:
+    """A tag whose firmware never answers 0x0011."""
+
+    mac_address = "AA:BB:CC:DD:EE:FF"
+
+    async def write_command_with_response(self, _command: bytes) -> bytes:
+        raise BLETimeoutError(f"No response received from {self.mac_address} within 10.0s")
 
 
 class TestCalculateBatteryPercentage:
@@ -336,4 +345,11 @@ class TestReadDeviceConfig:
     async def test_get_infos_prefix_short_response_returns_none(self, protocol: ATCProtocol, mock_connection_factory):
         # The 0x0005 fallback must win over the dynamic-config length check
         conn = mock_connection_factory(bytes([0x00, 0x05]) + bytes(10))
+        assert await protocol.read_device_config(conn) is None
+
+    async def test_no_answer_returns_none(self, protocol: ATCProtocol):
+        # Some firmware does not implement the 0x0011 read and never answers
+        # it at all. The 0x0005 capabilities are all such a tag can offer,
+        # the same fallback as the Realtek stub above.
+        conn = _NoAnswerConnection()
         assert await protocol.read_device_config(conn) is None

@@ -4,7 +4,7 @@ import logging
 import struct
 from typing import TYPE_CHECKING
 
-from ..exceptions import BLEProtocolError
+from ..exceptions import BLEProtocolError, BLETimeoutError
 from ..models.advertising import CAPABILITY_ADV_EXTENDED, AdvertisingData, WakeReason
 from ..models.capabilities import DeviceCapabilities
 from ..models.device_config import DeviceConfig, EPDPinout, FlashPinout, LEDPinout, NFCPinout
@@ -283,22 +283,32 @@ class ATCProtocol:
         settings including hw_type (OEPL device type), screen dimensions/offsets,
         color config, and optional GPIO pinout sections.
 
-        Realtek-based ATC_RTL_BLE_OEPL firmware (RTL8762/RTL8752) stubs 0x0011
-        and answers with the CMD_GET_DISPLAY_INFO (0x0005) payload instead.
-        For those tags None is returned and callers should fall back to the
-        0x0005 capabilities.
+        Tags that do not answer with 0x00CD get None back and callers should
+        fall back to the 0x0005 capabilities. Two firmwares get there:
+        Realtek-based ATC_RTL_BLE_OEPL (RTL8762/RTL8752) stubs 0x0011 and
+        answers with the CMD_GET_DISPLAY_INFO (0x0005) payload instead, and
+        builds without the dynamic config read never answer at all.
 
         Args:
             connection: Active BLE connection to device
 
         Returns:
             DeviceConfig with all parsed settings, or None when the tag does
-            not support the dynamic config read (answers 0x0005)
+            not support the dynamic config read (answers 0x0005, or nothing)
 
         Raises:
             BLEProtocolError: If the response is invalid or too short
         """
-        response = await connection.write_command_with_response(CMD_GET_DYNAMIC_CONFIG)
+        try:
+            response = await connection.write_command_with_response(CMD_GET_DYNAMIC_CONFIG)
+        except BLETimeoutError:
+            # No answer at all: the firmware does not have this read. The
+            # 0x0005 capabilities are all it can offer, same as the stub below.
+            _LOGGER.debug(
+                "ATC device %s did not answer 0x0011 - no dynamic config, using capabilities",
+                connection.mac_address,
+            )
+            return None
 
         # Check the prefix before the length: the RTL stub's 0x0005 reply is
         # shorter than a dynamic config response, and means "unsupported".
